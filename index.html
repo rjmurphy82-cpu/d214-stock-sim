@@ -247,7 +247,8 @@ input[type=text]{width:100%;height:60px;padding:0 20px;background:var(--card);bo
 .helpcatch{padding:16px 18px;background:var(--warn-bg);border:1px solid var(--warn-line);border-left:4px solid var(--warn);border-radius:6px}
 .chk{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;padding-top:18px}
 .chki{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line);border-radius:6px}
-.chki.ck-done{border-left-color:var(--up)} .chki.ck-wait{border-left-color:var(--warn)}
+.chki.ck-done{border-left-color:var(--up)} .chki.ck-wait{border-left-color:var(--warn)} .chki.ck-miss{border-left-color:var(--down)}
+.chki.ck-miss .bx{border-color:var(--down);color:var(--down)}
 .chki .bx{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:15px;border:2px solid #4a5d74;color:var(--dim)}
 .chki.ck-done .bx{background:var(--up);border-color:var(--up);color:#0f1720} .chki.ck-wait .bx{border-color:var(--warn);color:var(--warn)}
 .chkbar{height:8px;border-radius:4px;background:var(--card-hi);overflow:hidden;margin-top:14px}.chkbar i{display:block;height:100%;background:var(--up)}
@@ -1190,6 +1191,39 @@ function researchSection(){
 function researchLocal(){
   const r = P.research, sn = P.seen || {}; if (!r) return;
   RESEARCH.forEach(([k])=>{ if (sn['res:'+k] && r[k] && r[k].s!=='done') r[k] = {s:'done', at: sn['res:'+k]}; });
+}
+/* Diversification Check-In: own 5 or more stocks, with no single holding over 20% of the portfolio.
+   Shown on Checkup when the class has it on. Worked out live from current holdings and prices. */
+const DIV_MIN = 5, DIV_MAX = 20;
+function divCalc(holds, total){
+  const stocks = new Set(holds.filter(h=>h.side==='long'&&h.kind==='stock'&&h.v>0.005).map(h=>h.sym)).size;
+  let big = {sym:null, w:0};
+  if (total>0) holds.forEach(h=>{ const w = Math.abs(h.v)/total*100; if (w>big.w) big = {sym:h.sym, w}; });
+  big.w = Math.round(big.w*10)/10;
+  const five = stocks>=DIV_MIN, max20 = !!big.sym && big.w<=DIV_MAX;
+  return {stocks, big, five, max20, pass: five&&max20};
+}
+const divMine = () => divCalc(P.pos.map(p=>({sym:p.sym, kind:(MARKET[p.sym]||[])[1]||'stock', side:p.side, v:posValue(p)})), totals().total);
+function divList(d, small){
+  const need = DIV_MIN - d.stocks;
+  const items = [
+    [d.five, 'Own 5 or more stocks', d.five ? `${d.stocks} stocks · done` : `${d.stocks} of ${DIV_MIN} so far${small?'':' · buy '+need+' more '+(need===1?'stock':'different stocks')}`],
+    [d.max20, 'Nothing over 20%', !d.big.sym ? 'No holdings yet' : d.max20 ? `Biggest is ${esc(d.big.sym)} at ${d.big.w.toFixed(1)}% · done` : `${esc(d.big.sym)} is ${d.big.w.toFixed(1)}%${small?'':' · sell some to get it to 20% or less'}`]
+  ];
+  return `<div class="chk"${small?' style="padding-top:6px;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px"':''}>${items.map(([ok,name,sub])=>
+    `<div class="chki ${ok?'ck-done':'ck-miss'}"${small?' style="padding:10px 12px"':''}><span class="bx">${ok?'✓':'✗'}</span><span style="display:flex;flex-direction:column;gap:4px"><span style="color:var(--white);font-weight:600;font-size:${small?15:17}px">${name}</span><span style="font-size:13px;color:${ok?'var(--up)':'var(--down)'}">${sub}</span></span></div>`).join('')}</div>`;
+}
+function diversifySection(){
+  if (!P.diversify) return '';
+  const d = divMine();
+  return `<section class="wrap" style="padding-top:56px">
+    <div class="spread" style="flex-wrap:wrap;align-items:center;gap:20px">
+      <div style="display:flex;flex-direction:column;gap:8px;max-width:640px"><h2 class="h2">Diversification Check-In</h2>
+        <p style="color:var(--dim);margin:0">Spread your money out. Own at least 5 different stocks, and keep every holding at 20% of your portfolio or less. ETFs, bonds and crypto are fine to own, but only stocks count toward the 5. Cash and the money market don’t count toward the 20%. This updates live as prices move, so a winner can grow past 20%.</p></div>
+      <div class="gc${d.pass?'':' warn'}" style="padding:18px 30px;gap:6px;min-width:150px"><span class="label">Check-in</span><span class="g" style="font-size:44px;color:${d.pass?'var(--up)':'var(--warn)'}">${d.pass?'Passed':'Not yet'}</span><span class="num" style="font-size:17px;color:var(--white)">${(d.five?1:0)+(d.max20?1:0)} of 2 rules met</span></div>
+    </div>
+    ${divList(d)}
+  </section>`;
 }
 function challengeSection(){
   const c = P.challenge; if (!c) return '';
@@ -2293,6 +2327,7 @@ function vCheckup(){
         <span class="fix"><b>To improve:</b> ${g.fix}</span>
       </div>`).join('')}</div>
   </div>
+  ${diversifySection()}
   ${researchSection()}
   ${walkSection()}
   ${challengeSection()}
@@ -3081,11 +3116,11 @@ function vClasses(){
           <div style="display:flex;align-items:center;gap:14px">${logo(se.school,44)}<span style="display:flex;flex-direction:column;gap:2px"><span class="disp" style="font-size:30px;color:var(--white)">${esc(se.teacher)} · ${esc(se.period)}</span><span class="small">${esc(se.school)} · ${se.students.length} students${cr ? ' · '+ord(cr[0])+' of '+cr[1]+' classes' : ''}</span></span></div>
           <span style="display:flex;flex-direction:column;align-items:flex-end"><span class="num ${cls(se.avg)}" style="font-size:30px">${pct(se.avg)}</span><span class="small">class average</span></span>
         </div>
-        <div class="btnrow"><button type="button" class="chip" data-act="tprint:${se.id}">Print sign-in slips</button><button type="button" class="chip" data-act="tadd:${se.id}">+ Add a student</button><button type="button" class="chip" data-act="tresetclass:${se.id}">New passwords for this class</button><button type="button" class="chip" data-act="trename:${se.id}">Rename class</button><button type="button" class="chip" aria-pressed="${!!se.challenge}" data-act="tchal:${se.id}">Advanced Trades Challenge: ${se.challenge?'On':'Off'}</button><button type="button" class="chip" aria-pressed="${!!se.walkthrough}" data-act="twalk:${se.id}">Site Walkthrough: ${se.walkthrough?'On':'Off'}</button><button type="button" class="chip" aria-pressed="${!!se.research}" data-act="tres:${se.id}">Today’s Research: ${se.research?'On today':'Off'}</button>${ROLE==='admin' ? `<button type="button" class="chip" style="color:var(--down)" data-act="aclassremove:${se.id}">Remove class</button>` : ''}</div>
-        <div class="tscroll"><table class="tbl"><thead><tr><th>#</th><th>Student</th><th class="r">Value</th><th class="r">Return</th><th class="r">District</th><th class="r">Trades this week</th>${se.challenge?'<th class="r">Adv. trades</th>':''}${se.walkthrough?'<th class="r">Walkthrough</th>':''}${se.research?'<th class="r">Research</th>':''}<th>Last trade</th><th>Last sign-in</th></tr></thead>
+        <div class="btnrow"><button type="button" class="chip" data-act="tprint:${se.id}">Print sign-in slips</button><button type="button" class="chip" data-act="tadd:${se.id}">+ Add a student</button><button type="button" class="chip" data-act="tresetclass:${se.id}">New passwords for this class</button><button type="button" class="chip" data-act="trename:${se.id}">Rename class</button><button type="button" class="chip" aria-pressed="${!!se.challenge}" data-act="tchal:${se.id}">Advanced Trades Challenge: ${se.challenge?'On':'Off'}</button><button type="button" class="chip" aria-pressed="${!!se.walkthrough}" data-act="twalk:${se.id}">Site Walkthrough: ${se.walkthrough?'On':'Off'}</button><button type="button" class="chip" aria-pressed="${!!se.diversify}" data-act="tdiv:${se.id}">Diversification Check-In: ${se.diversify?'On':'Off'}</button><button type="button" class="chip" aria-pressed="${!!se.research}" data-act="tres:${se.id}">Today’s Research: ${se.research?'On today':'Off'}</button>${ROLE==='admin' ? `<button type="button" class="chip" style="color:var(--down)" data-act="aclassremove:${se.id}">Remove class</button>` : ''}</div>
+        <div class="tscroll"><table class="tbl"><thead><tr><th>#</th><th>Student</th><th class="r">Value</th><th class="r">Return</th><th class="r">District</th><th class="r">Trades this week</th>${se.diversify?'<th class="r">Check-in</th>':''}${se.challenge?'<th class="r">Adv. trades</th>':''}${se.walkthrough?'<th class="r">Walkthrough</th>':''}${se.research?'<th class="r">Research</th>':''}<th>Last trade</th><th>Last sign-in</th></tr></thead>
         <tbody>${se.students.map(k=>`<tr class="click" data-act="tstu:${k.id}" tabindex="0"><td class="num" style="color:var(--dim)">${k.classRank}</td><td style="color:var(--white);font-weight:600">${esc(k.name)}</td>
           <td class="r num">${whole(k.value)}</td><td class="r num ${cls(k.ret)}">${pct(k.ret)}</td><td class="r num" style="color:var(--soft)">${k.districtRank ? ord(k.districtRank) : '—'}</td>
-          <td class="r num">${k.week||0}</td>${se.challenge?`<td class="r num" style="color:${(k.adv||0)>=7?'var(--up)':'var(--soft)'}">${k.adv||0}/7 · ${challengeGrade(k.adv||0)}</td>`:''}${se.walkthrough?`<td class="r num" style="color:${(k.walk||0)>=WALK.length?'var(--up)':'var(--soft)'}">${k.walk||0}/${WALK.length} · ${challengeGrade(k.walk||0, WALK.length)}</td>`:''}${se.research?`<td class="r num" style="color:${(k.res||0)>=RES_GOAL?'var(--up)':'var(--soft)'}">${Math.min(k.res||0,RES_GOAL)}/${RES_GOAL} · ${challengeGrade(Math.min(k.res||0,RES_GOAL), RES_GOAL)}</td>`:''}<td class="small">${ago(k.lastTrade)}</td><td class="small">${k.lastLogin ? ago(k.lastLogin) : '<span style="color:var(--warn)">never</span>'}</td></tr>`).join('')}</tbody></table></div>
+          <td class="r num">${k.week||0}</td>${se.diversify?(k.div?`<td class="r num" style="color:${k.div.pass?'var(--up)':'var(--warn)'};white-space:nowrap">${k.div.pass?'✓ Pass':'✗ Not yet'} · ${k.div.stocks} stk · top ${k.div.big.w.toFixed(0)}%</td>`:'<td class="r small">—</td>'):''}${se.challenge?`<td class="r num" style="color:${(k.adv||0)>=7?'var(--up)':'var(--soft)'}">${k.adv||0}/7 · ${challengeGrade(k.adv||0)}</td>`:''}${se.walkthrough?`<td class="r num" style="color:${(k.walk||0)>=WALK.length?'var(--up)':'var(--soft)'}">${k.walk||0}/${WALK.length} · ${challengeGrade(k.walk||0, WALK.length)}</td>`:''}${se.research?`<td class="r num" style="color:${(k.res||0)>=RES_GOAL?'var(--up)':'var(--soft)'}">${Math.min(k.res||0,RES_GOAL)}/${RES_GOAL} · ${challengeGrade(Math.min(k.res||0,RES_GOAL), RES_GOAL)}</td>`:''}<td class="small">${ago(k.lastTrade)}</td><td class="small">${k.lastLogin ? ago(k.lastLogin) : '<span style="color:var(--warn)">never</span>'}</td></tr>`).join('')}</tbody></table></div>
       </div></section>`; }).join('')}
     <p class="small" style="padding-block:28px 64px">Values update every minute while the market is open. Click a student to see their holdings and trades or to reset their password.</p>
   </div>`;
@@ -3135,6 +3170,7 @@ function fullDetail(id, h){
   const act = h.activity || {};
   return `<div class="kv"><span><span class="k">Trades this week</span><span class="v">${act.week||0}</span></span><span><span class="k">All trades</span><span class="v">${act.total||0}</span></span>
       <span><span class="k">Last trade</span><span class="v" style="font-size:16px">${ago(act.lastTrade)}</span></span><span><span class="k">Last sign-in</span><span class="v" style="font-size:16px">${act.lastLogin ? ago(act.lastLogin) : 'never'}</span></span></div>
+    ${h.diversify ? `<div class="spread" style="flex-wrap:wrap"><span class="label">Diversification Check-In</span><span class="num" style="color:${h.diversify.pass?'var(--up)':'var(--warn)'}">${h.diversify.pass?'Passed':'Not yet'}</span></div>${divList(h.diversify, true)}` : ''}
     ${h.research ? `<div class="spread" style="flex-wrap:wrap"><span class="label">Today’s Research</span><span class="num" style="color:var(--white)">${resGot(h.research)} of ${RES_GOAL} done · grade ${challengeGrade(resGot(h.research), RES_GOAL)}</span></div>${challengeList(h.research, true, RESEARCH)}` : ''}
     ${h.walk ? `<div class="spread" style="flex-wrap:wrap"><span class="label">Site Walkthrough</span><span class="num" style="color:var(--white)">${challengeDone(h.walk, WALK)} of ${WALK.length} done · grade ${challengeGrade(challengeDone(h.walk, WALK), WALK.length)}</span></div>${challengeList(h.walk, true, WALK)}` : ''}
     ${h.challenge ? `<div class="spread" style="flex-wrap:wrap"><span class="label">Advanced Trades Challenge</span><span class="num" style="color:var(--white)">${challengeDone(h.challenge)} of ${CHALLENGE.length} done · grade ${challengeGrade(challengeDone(h.challenge))}</span></div>${challengeList(h.challenge, true)}` : ''}
@@ -3313,6 +3349,13 @@ function moreActs(k, v, el){
       const on = !se.research;
       if (!confirm((on?'Turn on':'Turn off')+' Today’s Research for '+se.teacher+' · '+se.period+'? '+(on?'It’s for today only: students open all 13 funds from their Checkup tab, with a grade. It turns itself off after today.':'It disappears from their Checkup tab.'))) return true;
       call('teacher_act', {a:'research_class', sectionId:se.id, on}).then(()=>{ loadClasses(); render(); }).catch(e=>alert(e.message));
+      return true;
+    }
+    case 'tdiv': {
+      const se = CLS && CLS.sections.find(s=>s.id===+v); if (!se) return true;
+      const on = !se.diversify;
+      if (!confirm((on?'Turn on':'Turn off')+' the Diversification Check-In for '+se.teacher+' · '+se.period+'? '+(on?'Students will see it on their Checkup tab: own 5 or more stocks, with nothing over 20% of the portfolio.':'It disappears from their Checkup tab.'))) return true;
+      call('teacher_act', {a:'diversify_class', sectionId:se.id, on}).then(()=>{ loadClasses(); render(); }).catch(e=>alert(e.message));
       return true;
     }
     case 'twalk': {
